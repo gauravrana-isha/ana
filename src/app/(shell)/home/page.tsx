@@ -1,5 +1,6 @@
 "use client";
 
+import Image from "next/image";
 import Link from "next/link";
 import { useState } from "react";
 import { useQuery } from "@tanstack/react-query";
@@ -21,6 +22,9 @@ import { callName, useMe } from "@/lib/me";
 import type { Moment, MomentKind } from "@/lib/moment-types";
 import { today as todayStr } from "@/lib/dates";
 import { fetchToday } from "@/lib/journal";
+
+/** Sadhguru, above the day's quote: always this size, so the quote below never moves. */
+const QUOTE_PHOTO = { src: "/images/sadhguru-namaskar.jpg", alt: "Sadhguru", focus: "object-[50%_22%]" };
 
 /** The same greeting at any hour: Namaskaram. */
 function greeting(first: string | null | undefined) {
@@ -69,6 +73,9 @@ export default function HomePage() {
       {(quoteData?.quote || quotePending) && (
         <figure className="relative rounded-[22px] bg-surface px-5 py-6 sm:px-8 sm:py-8 overflow-hidden">
           <Ornament name="leaves" width={300} className="absolute -right-16 -top-8 text-ink-soft/10 hidden sm:block" />
+          <div className="relative -mx-5 -mt-6 mb-5 h-[200px] sm:-mx-8 sm:-mt-8 sm:mb-6 sm:h-[240px] overflow-hidden bg-surface-2">
+            <Image src={QUOTE_PHOTO.src} alt={QUOTE_PHOTO.alt} fill priority sizes="(min-width: 768px) 720px, 100vw" className={`object-cover ${QUOTE_PHOTO.focus}`} />
+          </div>
           {quoteData?.quote ? (
             <blockquote key={quoteData.quote} className="ana-page-in relative font-display italic text-[20px] sm:text-[24px] leading-[1.45] text-ink max-w-[36ch]">&ldquo;{quoteData.quote}&rdquo;</blockquote>
           ) : (
