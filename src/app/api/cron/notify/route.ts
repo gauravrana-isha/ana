@@ -4,6 +4,7 @@ import { effectiveFeatures } from "@/lib/features";
 import { zonedParts } from "@/lib/push";
 import { notify, sweepNotifications } from "@/lib/notify";
 import { nextLocalHours, nothingDue, savePlan } from "@/lib/reminder-plan";
+import { removeAttachmentFiles } from "@/lib/storage";
 
 /*
  * Announces what is due (in the bell, and as a push where it's turned on): moments coming
@@ -33,7 +34,7 @@ export async function GET(req: NextRequest) {
   }
   const now = new Date();
   if (!req.nextUrl.searchParams.has("full") && (await nothingDue(now))) return NextResponse.json({ ok: true, skipped: true });
-  const sent = { moments: 0, commitments: 0, birthdays: 0, portraits: 0, swept: 0 };
+  const sent = { moments: 0, commitments: 0, birthdays: 0, portraits: 0, swept: 0, loose: 0 };
   // Anything that went wrong (or was left for later) means the next run must look again.
   let retry = false;
   // When each thing still to come falls due, for the plan.
@@ -151,6 +152,7 @@ export async function GET(req: NextRequest) {
   await db.deletion.deleteMany({ where: { at: { lt: new Date(now.getTime() - 90 * 24 * 3600_000) } } });
   await db.errorLog.deleteMany({ where: { at: { lt: new Date(now.getTime() - 30 * 24 * 3600_000) } } });
   await db.rateLimit.deleteMany({ where: { window: { lt: new Date(now.getTime() - 3600_000) } } });
+  sent.loose = await sweepLooseUploads(now);
 
   // ---- When could anything next fall due? The next moment coming back, the next portrait,
   // the next morning (8 and 9 o'clock) wherever people are, and a day from now for the sweeps.
@@ -182,3 +184,22 @@ function periodKey(p: { year: number; month: number }, revisit: string) {
   return revisit === "quarterly" ? `${p.year}-Q${Math.floor((p.month - 1) / 3)}` : `${p.year}-${p.month}`;
 }
 
+
+/**
+ * Videos and voice notes go up as soon as they're picked, so they're ready when the moment is
+ * saved; a moment never saved (the app closed mid-draft) leaves them behind, counting against
+ * the person's space. A week on, still in no moment, they go. The week leaves room for a moment
+ * saved offline and not sent yet. Photos stay: a question's own picture is a photo in no moment.
+ */
+async function sweepLooseUploads(now: Date) {
+  const loose = await db.attachment.findMany({
+    where: { kind: { in: ["video", "audio"] }, expressionId: null, personPhoto: null, userPhoto: null, createdAt: { lt: new Date(now.getTime() - 7 * 24 * 3600_000) } },
+    select: { id: true, storage: true, pathname: true, thumbPathname: true },
+    take: 100,
+  });
+  for (const a of loose) {
+    await db.attachment.delete({ where: { id: a.id } });
+    await removeAttachmentFiles(a).catch(() => {});
+  }
+  return loose.length;
+}
