@@ -110,8 +110,31 @@ export default function AdminPage() {
     onSettled: () => qc.invalidateQueries({ queryKey: ["admin-users"] }),
   });
 
+  const remove = useMutation({
+    mutationFn: async (id: string) => {
+      const res = await fetch(`/api/admin/users/${id}`, { method: "DELETE" });
+      if (!res.ok) throw new Error((await res.json().catch(() => null))?.error ?? "Couldn't remove them");
+    },
+    onSuccess: () => {
+      setOpenId(null);
+      toast("Removed");
+    },
+    onError: (e) => toast(e instanceof Error ? e.message : "Couldn't remove them", "error"),
+    onSettled: () => qc.invalidateQueries({ queryKey: ["admin-users"] }),
+  });
+  const ask = useConfirm();
+  async function removeUser(u: AdminUser) {
+    const ok = await ask({
+      title: `Remove ${u.name ?? u.email} for good?`,
+      body: "Their account and everything in it (practices, reflections, moments, people, photos, voice notes, videos) are deleted. This can't be undone. If they sign in again, they start over and wait for approval.",
+      confirmLabel: "Remove",
+      tone: "danger",
+    });
+    if (ok) remove.mutate(u.id);
+  }
+
   const shown = useMemo(() => list.data?.pages.flatMap((p) => p.users) ?? [], [list.data]);
-  const rowBusy = (id: string) => change.isPending && change.variables?.id === id;
+  const rowBusy = (id: string) => (change.isPending && change.variables?.id === id) || (remove.isPending && remove.variables === id);
   const counts = data?.counts ?? { ALL: 0, PENDING: 0, APPROVED: 0, SUSPENDED: 0 };
 
   return (
@@ -286,7 +309,7 @@ export default function AdminPage() {
                         {!isMe && u.status !== "PENDING" && (
                           <StatusActions u={u} isMe={isMe} busy={rowBusy(u.id)} onChange={(body) => change.mutate({ id: u.id, body })} />
                         )}
-                        {!isMe && (
+                        {!isMe && u.status !== "SUSPENDED" && (
                           <Button
                             size="sm"
                             variant="ghost"
@@ -294,6 +317,11 @@ export default function AdminPage() {
                             onClick={() => change.mutate({ id: u.id, body: { role: u.role === "ADMIN" ? "MEMBER" : "ADMIN" } })}
                           >
                             {u.role === "ADMIN" ? "Remove admin" : "Make admin"}
+                          </Button>
+                        )}
+                        {!isMe && u.status === "SUSPENDED" && (
+                          <Button size="sm" variant="danger" disabled={rowBusy(u.id)} onClick={() => removeUser(u)}>
+                            Remove
                           </Button>
                         )}
                       </div>
@@ -402,7 +430,7 @@ function StatusActions({ u, isMe, busy, onChange }: { u: AdminUser; isMe: boolea
   }
   if (u.status === "APPROVED") {
     return (
-      <Button size="sm" variant="danger" disabled={busy} onClick={async () => (await ask({ title: `Pause access for ${u.name ?? u.email}?`, body: "They'll be signed out. Their journal stays as it is.", confirmLabel: "Pause", tone: "danger" })) && onChange({ status: "SUSPENDED" })}>
+      <Button size="sm" variant="danger" disabled={busy} onClick={async () => (await ask({ title: `Pause access for ${u.name ?? u.email}?`, body: "They'll be signed out. Everything they've written stays as it is.", confirmLabel: "Pause", tone: "danger" })) && onChange({ status: "SUSPENDED" })}>
         Pause
       </Button>
     );
