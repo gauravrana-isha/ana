@@ -5,6 +5,7 @@ import { resolveNotifications } from "@/lib/notify";
 import { resolveAdmin } from "@/lib/session";
 import { effectiveBundles } from "@/lib/features";
 import { BUNDLE_KEYS, isBundleKey } from "@/lib/bundles";
+import { removeAttachmentFiles } from "@/lib/storage";
 
 const PatchSchema = z.object({
   status: z.enum(["PENDING", "APPROVED", "SUSPENDED"]).optional(),
@@ -65,5 +66,27 @@ export async function PATCH(req: NextRequest, { params }: { params: Promise<{ id
   await db.$transaction(ops);
   // Decided (let in or turned away): the "waiting for approval" note goes for every admin.
   if (status && status !== "PENDING" && target.status === "PENDING") await resolveNotifications(`approval:${id}`);
+  return NextResponse.json({ ok: true });
+}
+
+/**
+ * Remove a person for good (admins; only someone already paused, never yourself): their
+ * account and everything in it go (the database removes their records with them), then their
+ * photos, voice notes and videos are deleted from storage. It can't be undone.
+ */
+export async function DELETE(_req: NextRequest, { params }: { params: Promise<{ id: string }> }) {
+  const admin = await resolveAdmin();
+  if (!admin) return NextResponse.json({ error: "Forbidden" }, { status: 403 });
+  const { id } = await params;
+  if (id === admin.id) return NextResponse.json({ error: "You can't remove yourself." }, { status: 400 });
+
+  const target = await db.user.findUnique({ where: { id }, select: { status: true } });
+  if (!target) return NextResponse.json({ error: "Not found" }, { status: 404 });
+  if (target.status !== "SUSPENDED") return NextResponse.json({ error: "Pause them first." }, { status: 400 });
+
+  const files = await db.attachment.findMany({ where: { userId: id }, select: { storage: true, pathname: true, thumbPathname: true } });
+  await db.$transaction([db.user.delete({ where: { id } }), db.deletion.deleteMany({ where: { userId: id } })]);
+  await resolveNotifications(`approval:${id}`).catch(() => {});
+  for (let i = 0; i < files.length; i += 8) await Promise.all(files.slice(i, i + 8).map((f) => removeAttachmentFiles(f).catch(() => {})));
   return NextResponse.json({ ok: true });
 }
